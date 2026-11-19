@@ -1,0 +1,56 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment: { POSTGRES_USER: short, POSTGRES_PASSWORD: short, POSTGRES_DB: short }
+    volumes: [short-db:/var/lib/postgresql/data]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U short"], interval: 3s, retries: 20 }
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--maxmemory", "128mb", "--maxmemory-policy", "allkeys-lru"]
+    healthcheck: { test: ["CMD", "redis-cli", "ping"], interval: 3s, retries: 20 }
+
+  api:
+    build: ./api
+    environment:
+      DATABASE_URL: postgresql://short:short@db:5432/short
+      REDIS_URL: redis://redis:6379/0
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8080}
+      BOOTSTRAP_API_KEY: ${API_KEY:-demo-key-change-me}
+      VISITOR_SALT: ${VISITOR_SALT:-change-me}
+      TRUST_PROXY: "true"
+      DEMO_NOW: ${DEMO_NOW:-}          # optional YYYY-MM-DD: pins "today" for the analytics window
+    depends_on:
+      db: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    restart: unless-stopped
+
+  web:
+    build: ./web
+    ports: ["8080:80"]
+    depends_on: { api: { condition: service_healthy } }
+
+  # seeds three links with 30 days of clicks: docker compose run --rm demo
+  demo:
+    build: ./api
+    entrypoint: ["demo"]
+    environment:
+      DATABASE_URL: postgresql://short:short@db:5432/short
+      BOOTSTRAP_API_KEY: ${API_KEY:-demo-key-change-me}
+      DEMO_NOW: ${DEMO_NOW:-}
+    depends_on: { db: { condition: service_healthy } }
+    profiles: ["tools"]
+
+  tests:
+    image: golang:1.23-alpine
+    working_dir: /src
+    volumes: ["./api:/src"]
+    environment:
+      TEST_DATABASE_URL: postgresql://short:short@db:5432/short
+      CGO_ENABLED: "0"
+    command: ["go", "test", "./..."]
+    depends_on: { db: { condition: service_healthy } }
+    profiles: ["tools"]
+
+volumes:
+  short-db:
